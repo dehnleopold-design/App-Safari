@@ -1,0 +1,15 @@
+{
+  "name": "Verde Vintage",
+  "short_name": "Verde Vintage",
+  "description": "Kauf nur, was zu dir passt.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#16372A",
+  "lang": "de",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

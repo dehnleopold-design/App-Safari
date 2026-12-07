@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <rect width="100" height="100" rx="22" fill="#16372A"/>
+  <rect x="7" y="7" width="86" height="86" rx="17" fill="none" stroke="#A9C5B1" stroke-width="1.5"/>
+  <path d="M44 28a6 6 0 1 1 7.5 5.8c-1.4.4-1.5 1.6-1.5 3.2" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M50 37 L80 60 Q84 64 78 64 L22 64 Q16 64 20 60 Z" fill="none" stroke="#fff" stroke-width="3.5" stroke-linejoin="round"/>
+  <text x="50" y="84" text-anchor="middle" font-family="Georgia, serif" font-size="15" font-style="italic" fill="#A9C5B1" letter-spacing="1">VV</text>
+</svg>
