@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Kauf nur, was zu dir passt – Kleidungs-Bewertung nach Stil und Kleiderschrank.",
   "scripts": {
-    "test": "node --test tests/*.test.js",
-    "start": "python3 -m http.server 8080"
+    "test": "node --test tests/*.test.js && cd server && npm test",
+    "start": "cd server && npm start"
   }
 }

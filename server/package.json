@@ -1,0 +1,15 @@
+{
+  "name": "verde-vintage-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Liefert die App aus und leitet Bildanalysen sicher an die Claude API weiter.",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0"
+  }
+}

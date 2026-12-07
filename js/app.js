@@ -5,6 +5,7 @@ import { describeColor, FAMILIES } from './color.js';
 import { outfitSVG, itemSVG, svgDataUrl, CATEGORY_DEFAULT_TYPE } from './garments.js';
 import { processPhoto } from './image.js';
 import { demoItems } from './demo.js';
+import { checkAI, analyzeImage, evaluateWithAI, mergePalette } from './ai.js';
 
 const state = {
   profile: null,
@@ -13,7 +14,10 @@ const state = {
   draft: null,    // Teil, das gerade erfasst wird
   result: null,   // letzte Bewertung
   filter: 'all',
+  ai: { available: false, enabled: true },
 };
+
+const aiOn = () => state.ai.available && state.ai.enabled;
 
 const $view = document.getElementById('view');
 const $nav = document.getElementById('nav');
@@ -38,7 +42,7 @@ function itemTitle(item) {
 }
 
 function thumb(item, cls = 'thumb') {
-  const src = item.image || svgDataUrl(itemSVG(CATEGORY_DEFAULT_TYPE[item.category], item.colors[0]));
+  const src = item.image || svgDataUrl(itemSVG(item.type || CATEGORY_DEFAULT_TYPE[item.category], item.colors[0]));
   return `<img class="${cls}" src="${src}" alt="${esc(itemTitle(item))}" loading="lazy">`;
 }
 
@@ -116,6 +120,15 @@ function viewProfile() {
       ${state.items.length ? '' : '<button class="btn btn-primary" data-action="load-demo">Beispiel-Schrank laden</button>'}
       ${captureButton('wardrobe', 'Eigenes Teil einscannen', state.items.length ? 'btn btn-primary' : 'btn btn-ghost')}
       <button class="btn btn-ghost" data-action="start-quiz">Quiz wiederholen</button>
+    </div>
+    <div class="card">
+      <h3>KI-Erkennung mit Claude</h3>
+      ${state.ai.available ? `
+        <p class="small">Fotos werden zur Analyse an Claude (Anthropic) gesendet. Für die Stilberatung geht nur eine Textliste deines Schranks mit – keine Fotos.</p>
+        <button class="btn btn-small ${state.ai.enabled ? 'btn-primary' : 'btn-ghost'}" data-action="toggle-ai">${state.ai.enabled ? 'Eingeschaltet' : 'Ausgeschaltet'}</button>`
+      : '<p class="small muted">Auf diesem Server nicht eingerichtet – die App läuft im manuellen Modus.</p>'}
+    </div>
+    <div class="stack">
       <button class="link danger" data-action="reset-all">Alle Daten löschen</button>
     </div>
   </section>`;
@@ -129,6 +142,7 @@ function viewScan() {
     <h1 class="title">Fotografier das Teil.<br><em>Wir sagen dir, ob es passt.</em></h1>
     ${captureButton('scan', '<span class="cam">◉</span> Teil scannen', 'btn btn-primary btn-xl')}
     <p class="muted center">Tipp: Teil mittig und möglichst formatfüllend fotografieren.</p>
+    ${aiOn() ? '<p class="center ai-pill">✦ Claude erkennt Art, Material und Stil automatisch</p>' : ''}
     ${ornament}
     <div class="card stat-card">
       <div><b>${n}</b><span>Teile im Schrank</span></div>
@@ -144,6 +158,32 @@ function viewScan() {
   </section>`;
 }
 
+function aiCard(d) {
+  if (d.aiStatus === 'loading') {
+    return `<div class="card ai-card loading"><div class="spinner small"></div><p>Claude erkennt das Teil …</p></div>`;
+  }
+  if (d.aiStatus === 'error') {
+    return `<div class="card ai-card warn"><p><b>KI-Erkennung fehlgeschlagen:</b> ${esc(d.aiError)}<br>Bitte die Angaben unten selbst wählen.</p>
+      <button class="btn btn-small btn-ghost" data-action="retry-analyze">Nochmal versuchen</button></div>`;
+  }
+  const a = d.ai;
+  if (!a) return '';
+  if (!a.is_clothing) {
+    return `<div class="card ai-card warn"><p>Claude erkennt auf dem Foto kein Kleidungsstück. Fotografiere das Teil mittig und formatfüllend – oder wähle die Angaben unten selbst.</p></div>`;
+  }
+  const facts = [
+    ['Material', a.material], ['Schnitt', a.fit], ['Muster', a.pattern ? a.pattern_description || 'ja' : 'uni'],
+    ['Anlass', a.formality], ['Saison', a.seasons.join(', ')],
+  ].filter(([, v]) => v && v !== 'unklar');
+  return `<div class="card ai-card">
+    <p class="ai-label">✦ Von Claude erkannt <span class="conf ${a.confidence}">Sicherheit: ${a.confidence}</span></p>
+    <h3>${esc(a.name)}</h3>
+    <dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    ${a.quality_notes ? `<p class="muted small">${esc(a.quality_notes)}</p>` : ''}
+    <p class="muted small">Alles unten ist vorausgefüllt – korrigier gern, wenn etwas nicht stimmt.</p>
+  </div>`;
+}
+
 function viewCapture() {
   const d = state.draft;
   if (!d) return viewScan();
@@ -154,6 +194,7 @@ function viewCapture() {
     <button class="link" data-action="cancel-draft">← Abbrechen</button>
     <h2 class="title">${isScan ? 'Kurz bestätigen' : 'Neues Teil'}</h2>
     <div class="photo-wrap"><img src="${d.image}" alt="Foto"></div>
+    ${aiCard(d)}
 
     <h3>Hauptfarbe <small>antippen, um zu wählen</small></h3>
     <div class="swatches">
@@ -194,7 +235,20 @@ function viewCapture() {
 
 function draftColors(d) {
   const main = d.palette[d.main].hex;
-  return [main, ...d.palette.filter((_, i) => i !== d.main).slice(0, 2).map((c) => c.hex)];
+  const accents = d.ai?.accent_colors_hex?.length
+    ? d.ai.accent_colors_hex
+    : d.palette.filter((_, i) => i !== d.main).slice(0, 2).map((c) => c.hex);
+  return [main, ...accents.slice(0, 2)];
+}
+
+function draftToItem(d, id) {
+  return {
+    id, name: d.name.trim(), category: d.category, colors: draftColors(d), pattern: d.pattern, styles: d.styles,
+    image: d.image, createdAt: Date.now(),
+    type: d.ai?.is_clothing ? d.ai.type : undefined,
+    material: d.ai?.material && d.ai.material !== 'unklar' ? d.ai.material : undefined,
+    ai: d.ai || undefined,
+  };
 }
 
 function scoreRing(total, key) {
@@ -205,6 +259,37 @@ function scoreRing(total, key) {
     <circle cx="60" cy="60" r="${r}" class="ring-fg" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - total / 100)}" transform="rotate(-90 60 60)"/>
     <text x="60" y="66" text-anchor="middle">${total}</text>
   </svg>`;
+}
+
+function stylistCard(res) {
+  const st = res.stylist;
+  if (!st) return '';
+  if (st.status === 'loading') {
+    return `<div class="card ai-card loading"><div class="spinner small"></div><p>Claude schaut sich deinen Schrank an …</p></div>`;
+  }
+  if (st.status === 'error') {
+    return `<div class="card ai-card warn"><p><b>Stilberatung nicht verfügbar:</b> ${esc(st.error)}</p>
+      <button class="btn btn-small btn-ghost" data-action="retry-stylist">Nochmal versuchen</button></div>`;
+  }
+  const a = st.data;
+  const byId = new Map(state.items.map((i) => [i.id, i]));
+  const list = (arr, cls) => arr.length ? `<ul class="reasons">${arr.map((t) => `<li class="${cls}">${esc(t)}</li>`).join('')}</ul>` : '';
+  return `<div class="card ai-card">
+    <p class="ai-label">✦ Stilberatung von Claude</p>
+    <h3 class="ai-headline">${esc(a.headline)}</h3>
+    ${list(a.pros, 'good')}${list(a.cons, 'bad')}
+    ${a.outfit_ideas.map((o) => `
+      <div class="ai-outfit">
+        <p><b>${esc(o.title)}</b>${o.occasion ? ` <span class="muted">· ${esc(o.occasion)}</span>` : ''}</p>
+        <div class="outfit-items">
+          <figure class="new">${thumb(res.item)}<figcaption>Neu</figcaption></figure>
+          ${o.item_ids.map((id) => byId.get(id)).filter(Boolean).map((p) => `<figure>${thumb(p)}<figcaption>${esc(itemTitle(p))}</figcaption></figure>`).join('')}
+        </div>
+        ${o.why ? `<p class="muted small">${esc(o.why)}</p>` : ''}
+      </div>`).join('')}
+    ${a.wardrobe_gap ? `<p><b>Im Schrank:</b> ${esc(a.wardrobe_gap)}</p>` : ''}
+    ${a.tip ? `<p><b>Tipp:</b> ${esc(a.tip)}</p>` : ''}
+  </div>`;
 }
 
 function viewResult() {
@@ -233,6 +318,8 @@ function viewResult() {
     <ul class="reasons">
       ${s.reasons.map((r) => `<li class="${r.tone}">${esc(r.text)}</li>`).join('')}
     </ul>
+
+    ${stylistCard(res)}
 
     ${s.outfits.length ? `${ornament}<h3>So kombinierst du es</h3>
       ${s.outfits.map((o, i) => `
@@ -358,7 +445,7 @@ const actions = {
 
   'save-item': async () => {
     const d = state.draft;
-    const item = { id: uid(), name: d.name.trim(), category: d.category, colors: draftColors(d), pattern: d.pattern, styles: d.styles, image: d.image, createdAt: Date.now() };
+    const item = draftToItem(d, uid());
     await db.put('items', item);
     state.items.push(item);
     state.draft = null;
@@ -367,16 +454,18 @@ const actions = {
   },
   evaluate: () => {
     const d = state.draft;
-    const item = { id: 'scan-' + uid(), name: '', category: d.category, colors: draftColors(d), pattern: d.pattern, styles: d.styles, image: d.image, createdAt: Date.now() };
-    state.result = { item, score: scoreItem(item, state.items, state.profile) };
+    const item = draftToItem(d, 'scan-' + uid());
+    state.result = { item, score: scoreItem(item, state.items, state.profile), stylist: null };
     state.draft = null;
     go('#/ergebnis');
+    requestStylist();
   },
   'show-result': () => {
     // Neu berechnen, falls sich der Schrank geändert hat
     const { item } = state.result;
     state.result.score = scoreItem(item, state.items, state.profile);
     go('#/ergebnis');
+    if (!state.result.stylist?.data) requestStylist();
   },
   buy: async () => {
     const item = { ...state.result.item, id: uid(), createdAt: Date.now() };
@@ -387,6 +476,13 @@ const actions = {
     go('#/schrank');
   },
 
+  'retry-analyze': () => runAnalysis(),
+  'retry-stylist': () => requestStylist(),
+  'toggle-ai': async () => {
+    state.ai.enabled = !state.ai.enabled;
+    await db.put('kv', state.ai.enabled, 'aiEnabled');
+    render();
+  },
   filter: (el) => { state.filter = el.dataset.v; render(); },
   'delete-item': async (el) => {
     if (!confirm('Dieses Teil wirklich löschen?')) return;
@@ -414,6 +510,50 @@ const actions = {
     go('#/welcome');
   },
 };
+
+async function runAnalysis() {
+  const d = state.draft;
+  if (!d) return;
+  const token = d.token;
+  d.aiStatus = 'loading';
+  render();
+  try {
+    const a = await analyzeImage(d.image);
+    if (state.draft?.token !== token) return; // Nutzer ist weitergegangen
+    d.ai = a;
+    d.aiStatus = 'done';
+    if (a.is_clothing) {
+      const merged = mergePalette(d.palette, a);
+      d.palette = merged.palette;
+      d.main = merged.main;
+      d.category = a.category;
+      d.pattern = a.pattern;
+      if (a.styles.length) d.styles = a.styles;
+      if (!d.name) d.name = a.name;
+    }
+  } catch (err) {
+    if (state.draft?.token !== token) return;
+    d.aiStatus = 'error';
+    d.aiError = err.message;
+  }
+  if (location.hash === '#/erfassen') render();
+}
+
+async function requestStylist() {
+  const res = state.result;
+  if (!res || !aiOn()) return;
+  res.stylist = { status: 'loading' };
+  if (location.hash === '#/ergebnis') render();
+  try {
+    const data = await evaluateWithAI(res.item, state.items, state.profile, res.score);
+    if (state.result !== res) return;
+    res.stylist = { status: 'done', data };
+  } catch (err) {
+    if (state.result !== res) return;
+    res.stylist = { status: 'error', error: err.message };
+  }
+  if (location.hash === '#/ergebnis') render();
+}
 
 function advanceQuiz() {
   state.quiz.round++;
@@ -461,8 +601,11 @@ document.addEventListener('change', async (e) => {
       main: 0, category: null, pattern: false,
       styles: mode === 'wardrobe' && top ? [top] : [],
       name: '',
+      token: uid(),
+      ai: null, aiStatus: null, aiError: '',
     };
     go('#/erfassen');
+    if (aiOn()) runAnalysis();
   } catch (err) {
     toast(err.message);
   } finally {
@@ -477,11 +620,14 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
   try {
     state.profile = (await db.get('kv', 'profile')) || null;
     state.items = (await db.all('items')) || [];
+    const pref = await db.get('kv', 'aiEnabled');
+    if (pref === false) state.ai.enabled = false;
   } catch {
     toast('Speicher nicht verfügbar – Daten gehen beim Schließen verloren.');
   }
   if (!location.hash) location.hash = state.profile ? '#/scan' : '#/welcome';
   else render();
+  checkAI().then((ok) => { state.ai.available = ok; if (ok) render(); });
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

@@ -222,3 +222,22 @@ body.busy .busy-overlay { display: flex; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- KI (Claude) ---------- */
+.ai-card { border: 1.5px solid var(--sage); background: linear-gradient(180deg, var(--mint), var(--white)); }
+.ai-card.loading { display: flex; align-items: center; gap: 12px; }
+.ai-card.loading p { margin: 0; color: var(--green-700); font-family: var(--serif); font-style: italic; }
+.ai-card.warn { border-color: #e6cfa3; background: #fdf8ee; }
+.ai-card h3 { margin: .2rem 0 .5rem; }
+.ai-headline { font-size: 1.1rem; line-height: 1.35; }
+.ai-label { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--green-500); font-weight: 700; margin: 0; display: flex; justify-content: space-between; gap: 8px; }
+.ai-card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 .4rem; font-size: .9rem; }
+.ai-card dt { color: var(--muted); }
+.ai-card dd { margin: 0; }
+.ai-outfit { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.ai-outfit p { margin: 0 0 6px; }
+.conf { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--muted); }
+.conf.niedrig { color: var(--warn); }
+.ai-pill { display: table; background: var(--mint); color: var(--green-700); border-radius: 999px; padding: 6px 14px; font-size: .85rem; }
+.small { font-size: .85rem; }
+.spinner.small { width: 26px; height: 26px; border-width: 3px; flex: none; }
