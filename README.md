@@ -16,7 +16,16 @@ Spezifikation: [`docs/MASTERPROMPT.md`](docs/MASTERPROMPT.md)
 - Beispiel-Schrank zum Ausprobieren, PWA (installierbar), Kleiderschrank liegt lokal im Gerät (IndexedDB).
 - Ohne API-Schlüssel läuft alles im manuellen Modus weiter.
 
-## Starten
+## Als Claude-Artefakt (empfohlen, ohne API-Schlüssel)
+Die App läuft als Artefakt direkt in claude.ai: https://claude.ai/artifact/WTwSj2FY3ioiffWAVMSoeV
+- Claude wird über das Konto der Person genutzt, die die Seite öffnet (zählt zu deren Claude-Nutzung).
+  Beim ersten KI-Aufruf fragt claude.ai einmal um Erlaubnis.
+- Der Kleiderschrank liegt privat im Claude-Konto (`data/users/<id>`), auf allen Geräten verfügbar.
+- Derselbe Code erkennt automatisch, ob er in claude.ai läuft (`js/ai.js`, `js/store.js`).
+- Grenzen im Artefakt: kein Offline-Modus, keine Installation als App, Kamera über die Dateiauswahl
+  (am Handy bietet sie „Foto aufnehmen“ an).
+
+## Eigenständig mit eigenem Server
 ```bash
 cd server && npm install
 ANTHROPIC_API_KEY=sk-ant-... npm start   # http://localhost:8080

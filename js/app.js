@@ -1,11 +1,13 @@
-import { db } from './db.js';
+import { openStore } from './store.js';
 import { ARCHETYPES, ROUNDS, computeProfile } from './quiz.js';
 import { CATEGORIES, scoreItem, COMPAT, itemHarmony, GOOD_MATCH } from './scoring.js';
 import { describeColor, FAMILIES } from './color.js';
 import { outfitSVG, itemSVG, svgDataUrl, CATEGORY_DEFAULT_TYPE } from './garments.js';
 import { processPhoto } from './image.js';
 import { demoItems } from './demo.js';
-import { checkAI, analyzeImage, evaluateWithAI, mergePalette } from './ai.js';
+import { checkAI, analyzeImage, evaluateWithAI, mergePalette, aiBackend } from './ai.js';
+
+let store = null;
 
 const state = {
   profile: null,
@@ -25,6 +27,7 @@ const $nav = document.getElementById('nav');
 // ---------- Helfer ----------
 const esc = (s = '') => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
+const route_ = () => { const h = location.hash.slice(1); return h.startsWith('teil-') ? ['teil', h.slice(5)] : [h, null]; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const pct = (v) => Math.round(v * 100);
 
@@ -35,6 +38,25 @@ function toast(msg) {
   document.body.appendChild(t);
   setTimeout(() => t.classList.add('out'), 1800);
   setTimeout(() => t.remove(), 2300);
+}
+
+// Speichern mit sichtbarer Fehlermeldung statt stillem Datenverlust.
+async function save(fn) {
+  try { await fn(); return true; } catch (e) {
+    console.error(e);
+    toast('Speichern fehlgeschlagen – bitte nochmal versuchen.');
+    return false;
+  }
+}
+
+// Bestätigung ohne confirm() (in claude.ai gesperrt): erster Tipp scharf schalten, zweiter löst aus.
+function armed(el, label) {
+  if (el.dataset.armed) return true;
+  el.dataset.armed = '1';
+  const old = el.textContent;
+  el.textContent = label;
+  setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.textContent = old; } }, 4000);
+  return false;
 }
 
 function itemTitle(item) {
@@ -124,9 +146,10 @@ function viewProfile() {
     <div class="card">
       <h3>KI-Erkennung mit Claude</h3>
       ${state.ai.available ? `
-        <p class="small">Fotos werden zur Analyse an Claude (Anthropic) gesendet. Für die Stilberatung geht nur eine Textliste deines Schranks mit – keine Fotos.</p>
+        <p class="small">${aiBackend() === 'claude' ? 'Läuft über dein Claude-Konto und zählt zu deiner Claude-Nutzung.' : 'Läuft über den Server dieser App.'} Fotos werden zur Analyse an Claude gesendet. Für die Stilberatung geht nur eine Textliste deines Schranks mit – keine Fotos.</p>
         <button class="btn btn-small ${state.ai.enabled ? 'btn-primary' : 'btn-ghost'}" data-action="toggle-ai">${state.ai.enabled ? 'Eingeschaltet' : 'Ausgeschaltet'}</button>`
-      : '<p class="small muted">Auf diesem Server nicht eingerichtet – die App läuft im manuellen Modus.</p>'}
+      : `<p class="small muted">${window.claude ? 'Claude ist in dieser Ansicht gerade nicht verfügbar' : 'Auf diesem Server nicht eingerichtet'} – die App läuft im manuellen Modus.</p>`}
+      <p class="small muted">Gespeichert ${store?.kind === 'cloud' ? 'privat in deinem Claude-Konto – nur du siehst deinen Schrank, auf allen Geräten.' : 'nur in diesem Browser auf diesem Gerät.'}</p>
     </div>
     <div class="stack">
       <button class="link danger" data-action="reset-all">Alle Daten löschen</button>
@@ -333,7 +356,7 @@ function viewResult() {
 
     ${s.good.length ? `<h3>Passt zu</h3>
       <div class="mini-grid">${s.good.slice(0, 8).map((m) => `
-        <a href="#/teil/${m.item.id}" class="mini">${thumb(m.item)}<span>${esc(m.relation)}</span></a>`).join('')}</div>` : ''}
+        <a href="#teil-${m.item.id}" class="mini">${thumb(m.item)}<span>${esc(m.relation)}</span></a>`).join('')}</div>` : ''}
 
     <div class="stack">
       <button class="btn btn-primary" data-action="buy">Gekauft – in den Schrank</button>
@@ -359,7 +382,7 @@ function viewWardrobe() {
       }).join('')}
     </div>
     ${items.length ? `<div class="grid">${items.map((i) => `
-      <a class="item-card" href="#/teil/${i.id}">
+      <a class="item-card" href="#teil-${i.id}">
         ${thumb(i)}
         <div class="item-meta"><span class="dot" style="background:${i.colors[0]}"></span>${esc(itemTitle(i))}</div>
       </a>`).join('')}</div>`
@@ -381,7 +404,7 @@ function viewItem(id) {
     .sort((a, b) => b.score - a.score);
   return `
   <section>
-    <a class="link" href="#/schrank">← Schrank</a>
+    <a class="link" href="#schrank">← Schrank</a>
     <div class="photo-wrap">${thumb(item, 'detail-img')}</div>
     <h1 class="title">${esc(itemTitle(item))}</h1>
     <div class="chips static">
@@ -392,7 +415,7 @@ function viewItem(id) {
     <div class="swatches static">${item.colors.map((c) => `<div class="swatch"><span style="background:${c}"></span><small>${describeColor(c).name}</small></div>`).join('')}</div>
     ${ornament}
     <h3>Passt zu ${matches.length} Teil${matches.length === 1 ? '' : 'en'}</h3>
-    ${matches.length ? `<div class="mini-grid">${matches.map((m) => `<a href="#/teil/${m.item.id}" class="mini">${thumb(m.item)}<span>${esc(m.relation)}</span></a>`).join('')}</div>`
+    ${matches.length ? `<div class="mini-grid">${matches.map((m) => `<a href="#teil-${m.item.id}" class="mini">${thumb(m.item)}<span>${esc(m.relation)}</span></a>`).join('')}</div>`
       : '<p class="muted">Noch keine guten Kombipartner im Schrank.</p>'}
     <button class="btn btn-ghost danger" data-action="delete-item" data-id="${item.id}">Teil löschen</button>
   </section>`;
@@ -400,8 +423,9 @@ function viewItem(id) {
 
 // ---------- Router ----------
 function render() {
-  const [, route = '', param] = location.hash.split('/');
-  if (!state.profile && !['welcome', 'quiz'].includes(route)) { location.hash = '#/welcome'; return; }
+  if (!state.loaded) { $view.innerHTML = '<div class="loading-page"><div class="spinner"></div><p>Lade deinen Schrank …</p></div>'; $nav.hidden = true; return; }
+  const [route, param] = route_();
+  if (!state.profile && !['welcome', 'quiz'].includes(route)) { location.hash = '#welcome'; return; }
 
   const views = {
     welcome: viewWelcome, quiz: viewQuiz, stil: viewProfile, scan: viewScan,
@@ -418,12 +442,12 @@ function render() {
 // ---------- Aktionen ----------
 async function finishQuiz() {
   state.profile = computeProfile(state.quiz.answers);
-  await db.put('kv', state.profile, 'profile');
-  go('#/stil');
+  await save(() => store.putProfile(state.profile));
+  go('#stil');
 }
 
 const actions = {
-  'start-quiz': () => { state.quiz = { round: 0, answers: [] }; go('#/quiz'); },
+  'start-quiz': () => { state.quiz = { round: 0, answers: [] }; go('#quiz'); },
   'quiz-pick': (el) => {
     el.classList.add('picked');
     const { round } = state.quiz;
@@ -441,73 +465,73 @@ const actions = {
     state.draft.styles = s.includes(v) ? s.filter((x) => x !== v) : [...s, v];
     render();
   },
-  'cancel-draft': () => { const m = state.draft?.mode; state.draft = null; go(m === 'wardrobe' ? '#/schrank' : '#/scan'); },
+  'cancel-draft': () => { const m = state.draft?.mode; state.draft = null; go(m === 'wardrobe' ? '#schrank' : '#scan'); },
 
   'save-item': async () => {
     const d = state.draft;
     const item = draftToItem(d, uid());
-    await db.put('items', item);
+    if (!(await save(() => store.putItem(item)))) return;
     state.items.push(item);
     state.draft = null;
     toast('Im Schrank gespeichert');
-    go('#/schrank');
+    go('#schrank');
   },
   evaluate: () => {
     const d = state.draft;
     const item = draftToItem(d, 'scan-' + uid());
     state.result = { item, score: scoreItem(item, state.items, state.profile), stylist: null };
     state.draft = null;
-    go('#/ergebnis');
+    go('#ergebnis');
     requestStylist();
   },
   'show-result': () => {
     // Neu berechnen, falls sich der Schrank geändert hat
     const { item } = state.result;
     state.result.score = scoreItem(item, state.items, state.profile);
-    go('#/ergebnis');
+    go('#ergebnis');
     if (!state.result.stylist?.data) requestStylist();
   },
   buy: async () => {
     const item = { ...state.result.item, id: uid(), createdAt: Date.now() };
-    await db.put('items', item);
+    if (!(await save(() => store.putItem(item)))) return;
     state.items.push(item);
     state.result = null;
     toast('Glückwunsch zum Fund! Im Schrank gespeichert.');
-    go('#/schrank');
+    go('#schrank');
   },
 
   'retry-analyze': () => runAnalysis(),
   'retry-stylist': () => requestStylist(),
   'toggle-ai': async () => {
     state.ai.enabled = !state.ai.enabled;
-    await db.put('kv', state.ai.enabled, 'aiEnabled');
+    await save(() => store.putSettings({ aiEnabled: state.ai.enabled }));
     render();
   },
   filter: (el) => { state.filter = el.dataset.v; render(); },
   'delete-item': async (el) => {
-    if (!confirm('Dieses Teil wirklich löschen?')) return;
-    await db.delete('items', el.dataset.id);
+    if (!armed(el, 'Wirklich löschen?')) return;
+    if (!(await save(() => store.deleteItem(el.dataset.id)))) return;
     state.items = state.items.filter((i) => i.id !== el.dataset.id);
     toast('Gelöscht');
-    go('#/schrank');
+    go('#schrank');
   },
   'load-demo': async () => {
     const demo = demoItems().filter((d) => !state.items.some((i) => i.id === d.id));
-    for (const d of demo) await db.put('items', d);
+    for (const d of demo) if (!(await save(() => store.putItem(d)))) return;
     state.items.push(...demo);
     toast(`${demo.length} Beispiel-Teile geladen`);
-    go('#/schrank');
+    go('#schrank');
   },
   'remove-demo': async () => {
-    for (const i of state.items.filter((x) => x.demo)) await db.delete('items', i.id);
+    for (const i of state.items.filter((x) => x.demo)) await save(() => store.deleteItem(i.id));
     state.items = state.items.filter((x) => !x.demo);
     render();
   },
   'reset-all': async () => {
-    if (!confirm('Stilprofil und kompletten Kleiderschrank löschen?')) return;
-    await db.clear('items'); await db.clear('kv');
+    if (!armed(el, 'Wirklich alles löschen? Nochmal tippen')) return;
+    if (!(await save(() => store.clearAll()))) return;
     Object.assign(state, { profile: null, items: [], result: null, draft: null });
-    go('#/welcome');
+    go('#welcome');
   },
 };
 
@@ -518,7 +542,7 @@ async function runAnalysis() {
   d.aiStatus = 'loading';
   render();
   try {
-    const a = await analyzeImage(d.image);
+    const a = await analyzeImage(d.aiPhoto);
     if (state.draft?.token !== token) return; // Nutzer ist weitergegangen
     d.ai = a;
     d.aiStatus = 'done';
@@ -535,15 +559,16 @@ async function runAnalysis() {
     if (state.draft?.token !== token) return;
     d.aiStatus = 'error';
     d.aiError = err.message;
+    if (err.fatal) state.ai.available = false;
   }
-  if (location.hash === '#/erfassen') render();
+  if (location.hash === '#erfassen') render();
 }
 
 async function requestStylist() {
   const res = state.result;
   if (!res || !aiOn()) return;
   res.stylist = { status: 'loading' };
-  if (location.hash === '#/ergebnis') render();
+  if (location.hash === '#ergebnis') render();
   try {
     const data = await evaluateWithAI(res.item, state.items, state.profile, res.score);
     if (state.result !== res) return;
@@ -551,8 +576,9 @@ async function requestStylist() {
   } catch (err) {
     if (state.result !== res) return;
     res.stylist = { status: 'error', error: err.message };
+    if (err.fatal) state.ai.available = false;
   }
-  if (location.hash === '#/ergebnis') render();
+  if (location.hash === '#ergebnis') render();
 }
 
 function advanceQuiz() {
@@ -593,10 +619,10 @@ document.addEventListener('change', async (e) => {
   const mode = t.dataset.capture;
   document.body.classList.add('busy');
   try {
-    const { image, palette } = await processPhoto(t.files[0]);
+    const { image, palette, aiPhoto } = await processPhoto(t.files[0]);
     const top = state.profile?.top[0];
     state.draft = {
-      mode, image,
+      mode, image, aiPhoto,
       palette: palette.length ? palette : [{ hex: '#888888', weight: 1 }],
       main: 0, category: null, pattern: false,
       styles: mode === 'wardrobe' && top ? [top] : [],
@@ -604,7 +630,7 @@ document.addEventListener('change', async (e) => {
       token: uid(),
       ai: null, aiStatus: null, aiError: '',
     };
-    go('#/erfassen');
+    go('#erfassen');
     if (aiOn()) runAnalysis();
   } catch (err) {
     toast(err.message);
@@ -617,18 +643,22 @@ document.addEventListener('change', async (e) => {
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 
 (async function init() {
+  render();
+  store = await openStore();
   try {
-    state.profile = (await db.get('kv', 'profile')) || null;
-    state.items = (await db.all('items')) || [];
-    const pref = await db.get('kv', 'aiEnabled');
-    if (pref === false) state.ai.enabled = false;
+    const data = await store.loadAll();
+    state.profile = data.profile;
+    state.items = data.items;
+    state.ai.enabled = data.aiEnabled;
   } catch {
-    toast('Speicher nicht verfügbar – Daten gehen beim Schließen verloren.');
+    toast('Dein Schrank konnte nicht geladen werden.');
   }
-  if (!location.hash) location.hash = state.profile ? '#/scan' : '#/welcome';
+  state.loaded = true;
+  if (!location.hash) location.hash = state.profile ? '#scan' : '#welcome';
   else render();
   checkAI().then((ok) => { state.ai.available = ok; if (ok) render(); });
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  // Offline-Cache nur für die eigenständige Version (in claude.ai nicht erlaubt)
+  if (!window.claude && 'serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 })();
