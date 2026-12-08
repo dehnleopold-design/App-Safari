@@ -99,13 +99,17 @@ export async function analyzeImage(photo) {
   throw new AIError('KI ist nicht verfügbar.');
 }
 
-export async function evaluateWithAI(item, wardrobe, profile, score) {
+export async function evaluateWithAI(item, wardrobe, profile, score, about = '') {
   const slim = (i) => ({
     id: i.id, name: i.name, category: i.category, pattern: !!i.pattern, styles: i.styles,
     material: i.material || '', colorNames: i.colors.map((c) => describeColor(c).name),
   });
   const payload = {
-    item: { ...slim({ ...item, id: 'neu' }), fit: item.ai?.fit || '', quality_notes: item.ai?.quality_notes || '' },
+    item: {
+      ...slim({ ...item, id: 'neu' }), fit: item.ai?.fit || '', quality_notes: item.ai?.quality_notes || '',
+      label_size: item.ai?.label_size || '', price: item.price,
+    },
+    about,
     wardrobe: wardrobe.slice(0, 150).map(slim),
     profile: profile ? {
       top: profile.top.slice(0, 3),

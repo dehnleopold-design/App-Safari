@@ -94,3 +94,29 @@ test('Muster + Muster wird abgewertet', () => {
   const a = { colors: ['#efe6d2'], pattern: true }, b = { colors: ['#1c2a4a'], pattern: true };
   assert.ok(itemHarmony(a, b).score < itemHarmony({ ...a, pattern: false }, b).score);
 });
+
+import { cleanAbout, aboutSummary, budgetNote } from '../js/about.js';
+import { cleanAnalysis, buildEvaluationInput } from '../js/ai-schema.js';
+
+test('Bogen: nur gültige Werte werden übernommen', () => {
+  const a = cleanAbout({ age: '25–34', sizeTop: 'M', height: '182', shoe: '99', fit: 'quatsch', sizeBottom: '  W32/L32 ', x: 1 });
+  assert.deepEqual(a, { age: '25–34', height: 182, sizeTop: 'M', sizeBottom: 'W32/L32' });
+  assert.equal(aboutSummary(a), 'Alter: 25–34; Körpergröße: 182 cm; Größe Oberteile: M; Hosengröße: W32/L32');
+});
+
+test('Budget-Hinweis', () => {
+  assert.equal(budgetNote(60, { budget: '20–50 €' }).tone, 'bad');
+  assert.equal(budgetNote(30, { budget: '20–50 €' }).tone, 'good');
+  assert.equal(budgetNote(undefined, { budget: '20–50 €' }), null);
+  assert.equal(budgetNote(500, { budget: 'über 100 €' }), null);
+});
+
+test('Stilberatung bekommt Angaben, Preis und Etikettgröße', () => {
+  const { text } = buildEvaluationInput({
+    item: { category: 'top', label_size: 'L', price: 24.9 }, about: 'Größe Oberteile: M; Wie soll es sitzen?: oversized', wardrobe: [],
+  });
+  assert.match(text, /Größe laut Etikett: L/);
+  assert.match(text, /Preis: 24.9 €/);
+  assert.match(text, /oversized/);
+  assert.equal(cleanAnalysis({ label_size: 'M'.repeat(50) }).label_size.length, 20);
+});

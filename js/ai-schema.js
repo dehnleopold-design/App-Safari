@@ -28,6 +28,7 @@ export const ANALYZE_SCHEMA = obj({
   seasons: { type: 'array', items: { type: 'string', enum: SEASONS } },
   formality: { type: 'string', enum: FORMALITY },
   quality_notes: str,
+  label_size: str,
   confidence: { type: 'string', enum: CONFIDENCE },
 });
 
@@ -51,6 +52,7 @@ Regeln:
 - material und fit: nur was sichtbar oder auf einem Etikett lesbar ist; wenn unklar, schreibe „unklar“.
 - styles: 1–3 passende Stile.
 - quality_notes: ein kurzer Satz zu sichtbarer Verarbeitung oder Zustand (bei Second-Hand: Pilling, Flecken, Nähte), sonst leer.
+- label_size: die Größe, falls ein Etikett oder Preisschild lesbar ist (z. B. „M“, „W32/L34“, „42“), sonst leer.
 - confidence: wie sicher du dir insgesamt bist.
 Antworte auf Deutsch.`;
 
@@ -62,6 +64,7 @@ Regeln:
 - pros und cons: je 1–3 kurze Punkte. Wenn es keine Gegenargumente gibt, bleibt cons leer.
 - outfit_ideas: bis zu 3 Outfits. item_ids dürfen nur IDs aus der mitgeschickten Schrankliste enthalten; das neue Teil zählt automatisch dazu und wird nicht aufgeführt. Ist der Schrank leer oder passt nichts, bleibt die Liste leer.
 - wardrobe_gap: ein Satz dazu, was im Schrank fehlt, damit das Teil richtig funktioniert – oder ob es eine echte Lücke schließt. Leer, wenn nichts Relevantes.
+- Berücksichtige die Angaben der Person: Passt die Etikettgröße zu ihrer Größe und gewünschten Passform? Liegt der Preis im Budget? Passt das Teil zu Alter und Alltag, ohne Klischees? Erwähne nur, was wirklich relevant ist.
 - tip: ein praktischer Tipp (Styling, Größe, Pflege, Second-Hand-Check). Leer, wenn nichts Sinnvolles.
 Antworte auf Deutsch.`;
 
@@ -89,6 +92,7 @@ export function cleanAnalysis(raw) {
     seasons: subset(r.seasons, SEASONS, 4),
     formality: oneOf(r.formality, FORMALITY, 'locker'),
     quality_notes: clip(r.quality_notes, 200),
+    label_size: clip(r.label_size, 20),
     confidence: oneOf(r.confidence, CONFIDENCE, 'niedrig'),
   };
 }
@@ -135,6 +139,11 @@ export function buildEvaluationInput(payload) {
     describeItem({ ...p.item, id: 'neu' }),
     p.item.fit ? `Schnitt: ${clip(p.item.fit, 60)}` : '',
     p.item.quality_notes ? `Zustand/Verarbeitung: ${clip(p.item.quality_notes, 200)}` : '',
+    p.item.label_size ? `Größe laut Etikett: ${clip(p.item.label_size, 20)}` : '',
+    Number.isFinite(p.item.price) && p.item.price > 0 ? `Preis: ${Math.round(p.item.price * 100) / 100} €` : '',
+    '',
+    '## Angaben der Person',
+    clip(p.about, 600) || 'Keine Angaben.',
     '',
     '## Stilprofil der Person',
     profile

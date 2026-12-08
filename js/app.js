@@ -1,4 +1,5 @@
 import { openStore } from './store.js';
+import { ABOUT_FIELDS, cleanAbout, aboutSummary, budgetNote } from './about.js';
 import { ARCHETYPES, ROUNDS, computeProfile } from './quiz.js';
 import { CATEGORIES, scoreItem, COMPAT, itemHarmony, GOOD_MATCH } from './scoring.js';
 import { describeColor, FAMILIES } from './color.js';
@@ -11,6 +12,8 @@ let store = null;
 
 const state = {
   profile: null,
+  about: null,
+  aboutDraft: null,
   items: [],
   quiz: { round: 0, answers: [] },
   draft: null,    // Teil, das gerade erfasst wird
@@ -83,11 +86,34 @@ function viewWelcome() {
     <p class="claim">Kauf nur, was zu dir passt.</p>
     ${ornament}
     <ol class="steps">
+      <li><b>Kurz vorstellen</b><span>Alter, Größen, Budget – damit die Beratung passt.</span></li>
       <li><b>Stil finden</b><span>10 schnelle Runden: tipp an, was dir gefällt.</span></li>
       <li><b>Schrank scannen</b><span>Fotografiere deine Lieblingsteile.</span></li>
       <li><b>Im Laden prüfen</b><span>Foto vom Teil – und du weißt, ob es passt.</span></li>
     </ol>
-    <button class="btn btn-primary btn-lg" data-action="start-quiz">Stil-Quiz starten</button>
+    <button class="btn btn-primary btn-lg" data-action="start-bogen">Los geht’s</button>
+  </section>`;
+}
+
+function viewBogen() {
+  const a = state.aboutDraft || (state.aboutDraft = { ...(state.about || {}) });
+  const field = (f) => {
+    if (f.type === 'chips') {
+      return `<div class="chips">${f.options.map((o) => `<button class="chip ${a[f.key] === o ? 'on' : ''}" data-action="about-chip" data-k="${f.key}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+    }
+    const attrs = f.type === 'number'
+      ? 'type="text" inputmode="decimal" maxlength="5"'
+      : `type="text" maxlength="${f.maxLength}"`;
+    return `<div class="unit-input"><input class="input" ${attrs} id="about-${f.key}" data-about="${f.key}" placeholder="${esc(f.placeholder || '')}" value="${esc(a[f.key] ?? '')}">${f.unit ? `<span>${f.unit}</span>` : ''}</div>`;
+  };
+  return `
+  <section class="bogen">
+    <p class="eyebrow">Schritt 1 von 2</p>
+    <h1 class="title">Erzähl kurz von dir</h1>
+    <p class="muted">Alles freiwillig. Damit prüft die Stilberatung Größe, Passform und Budget. Gespeichert wird es ${store?.kind === 'cloud' ? 'privat in deinem Claude-Konto' : 'nur auf diesem Gerät'}.</p>
+    ${ABOUT_FIELDS.map((f) => `<div class="field"><label class="field-label" ${f.type !== 'chips' ? `for="about-${f.key}"` : ''}>${f.label}</label>${field(f)}</div>`).join('')}
+    <button class="btn btn-primary btn-lg" data-action="save-bogen">${state.profile ? 'Speichern' : 'Weiter zum Stil-Quiz'}</button>
+    ${state.profile ? '' : '<button class="link center" data-action="skip-bogen">Überspringen</button>'}
   </section>`;
 }
 
@@ -134,6 +160,11 @@ function viewProfile() {
       <div class="chips static">${main.keys.map((k) => `<span class="chip">${k}</span>`).join('')}</div>
     </div>
     ${ornament}
+    <div class="card">
+      <h3>Über dich</h3>
+      <p class="small">${esc(aboutSummary(state.about)) || 'Noch keine Angaben.'}</p>
+      <button class="btn btn-small btn-ghost" data-action="start-bogen">Angaben bearbeiten</button>
+    </div>
     <h3>Stil-Mix</h3>
     ${bars(Object.fromEntries(Object.entries(p.weights).filter(([, v]) => v > 0)), Object.fromEntries(Object.entries(ARCHETYPES).map(([k, a]) => [k, a.label])))}
     <h3>Deine Farbpalette</h3>
@@ -247,6 +278,8 @@ function viewCapture() {
       ${styleIds.map((k) => `<button class="chip ${d.styles.includes(k) ? 'on' : ''}" data-action="toggle-style" data-v="${k}">${ARCHETYPES[k].label}</button>`).join('')}
     </div>
 
+    ${isScan ? `<h3>Preis <small>optional, für den Budget-Check</small></h3>
+      <div class="unit-input"><input class="input" type="text" inputmode="decimal" maxlength="9" data-input="price" placeholder="z. B. 24,90" value="${d.price ?? ''}"><span>€</span></div>` : ''}
     ${isScan ? '' : `<h3>Name <small>optional</small></h3>
       <input class="input" data-input="name" placeholder="z. B. Lieblingsjeans" value="${esc(d.name)}">`}
 
@@ -271,6 +304,7 @@ function draftToItem(d, id) {
     type: d.ai?.is_clothing ? d.ai.type : undefined,
     material: d.ai?.material && d.ai.material !== 'unklar' ? d.ai.material : undefined,
     ai: d.ai || undefined,
+    price: d.price,
   };
 }
 
@@ -339,7 +373,7 @@ function viewResult() {
     </div>
 
     <ul class="reasons">
-      ${s.reasons.map((r) => `<li class="${r.tone}">${esc(r.text)}</li>`).join('')}
+      ${[...s.reasons, budgetNote(item.price, state.about)].filter(Boolean).map((r) => `<li class="${r.tone}">${esc(r.text)}</li>`).join('')}
     </ul>
 
     ${stylistCard(res)}
@@ -425,17 +459,17 @@ function viewItem(id) {
 function render() {
   if (!state.loaded) { $view.innerHTML = '<div class="loading-page"><div class="spinner"></div><p>Lade deinen Schrank …</p></div>'; $nav.hidden = true; return; }
   const [route, param] = route_();
-  if (!state.profile && !['welcome', 'quiz'].includes(route)) { location.hash = '#welcome'; return; }
+  if (!state.profile && !['welcome', 'bogen', 'quiz'].includes(route)) { location.hash = '#welcome'; return; }
 
   const views = {
-    welcome: viewWelcome, quiz: viewQuiz, stil: viewProfile, scan: viewScan,
+    welcome: viewWelcome, bogen: viewBogen, quiz: viewQuiz, stil: viewProfile, scan: viewScan,
     erfassen: viewCapture, ergebnis: viewResult, schrank: viewWardrobe, teil: () => viewItem(param),
   };
   $view.innerHTML = (views[route] || viewScan)();
   $view.dataset.route = route;
 
-  const navRoute = { teil: 'schrank', ergebnis: 'scan', erfassen: state.draft?.mode === 'wardrobe' ? 'schrank' : 'scan' }[route] || route;
-  $nav.hidden = ['welcome', 'quiz'].includes(route);
+  const navRoute = { teil: 'schrank', ergebnis: 'scan', bogen: 'stil', erfassen: state.draft?.mode === 'wardrobe' ? 'schrank' : 'scan' }[route] || route;
+  $nav.hidden = ['welcome', 'quiz'].includes(route) || (route === 'bogen' && !state.profile);
   $nav.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.route === navRoute));
 }
 
@@ -447,6 +481,20 @@ async function finishQuiz() {
 }
 
 const actions = {
+  'start-bogen': () => { state.aboutDraft = null; go('#bogen'); },
+  'about-chip': (el) => {
+    const a = state.aboutDraft, k = el.dataset.k;
+    a[k] = a[k] === el.dataset.v ? undefined : el.dataset.v; // nochmal tippen = abwählen
+    render();
+  },
+  'save-bogen': async () => {
+    const about = cleanAbout(state.aboutDraft);
+    if (!(await save(() => store.putAbout(about)))) return;
+    state.about = about;
+    state.aboutDraft = null;
+    if (state.profile) { toast('Gespeichert'); go('#stil'); } else { state.quiz = { round: 0, answers: [] }; go('#quiz'); }
+  },
+  'skip-bogen': () => { state.aboutDraft = null; state.quiz = { round: 0, answers: [] }; go('#quiz'); },
   'start-quiz': () => { state.quiz = { round: 0, answers: [] }; go('#quiz'); },
   'quiz-pick': (el) => {
     el.classList.add('picked');
@@ -530,7 +578,7 @@ const actions = {
   'reset-all': async () => {
     if (!armed(el, 'Wirklich alles löschen? Nochmal tippen')) return;
     if (!(await save(() => store.clearAll()))) return;
-    Object.assign(state, { profile: null, items: [], result: null, draft: null });
+    Object.assign(state, { profile: null, about: null, items: [], result: null, draft: null });
     go('#welcome');
   },
 };
@@ -570,7 +618,7 @@ async function requestStylist() {
   res.stylist = { status: 'loading' };
   if (location.hash === '#ergebnis') render();
   try {
-    const data = await evaluateWithAI(res.item, state.items, state.profile, res.score);
+    const data = await evaluateWithAI(res.item, state.items, state.profile, res.score, aboutSummary(state.about));
     if (state.result !== res) return;
     res.stylist = { status: 'done', data };
   } catch (err) {
@@ -602,9 +650,12 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  const ak = e.target.dataset.about;
+  if (ak && state.aboutDraft) { state.aboutDraft[ak] = e.target.value; return; }
   const key = e.target.dataset.input;
   if (!key || !state.draft) return;
   if (key === 'name') state.draft.name = e.target.value;
+  if (key === 'price') { const n = parseFloat(e.target.value.replace(',', '.')); state.draft.price = Number.isFinite(n) && n > 0 ? n : undefined; }
 });
 
 document.addEventListener('change', async (e) => {
@@ -648,6 +699,7 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
   try {
     const data = await store.loadAll();
     state.profile = data.profile;
+    state.about = data.about ? cleanAbout(data.about) : null;
     state.items = data.items;
     state.ai.enabled = data.aiEnabled;
   } catch {

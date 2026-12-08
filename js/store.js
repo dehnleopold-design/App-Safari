@@ -11,11 +11,12 @@ function cloudStore(cdb, uid) {
     kind: 'cloud',
     async loadAll() {
       const snap = await col().get();
-      const out = { profile: null, items: [], aiEnabled: true };
+      const out = { profile: null, about: null, items: [], aiEnabled: true };
       for (const d of snap.docs) {
         const v = d.data();
         if (d.id === 'profile') out.profile = v.profile ?? null;
         else if (d.id === 'settings') out.aiEnabled = v.aiEnabled !== false;
+        else if (d.id === 'about') out.about = v.about ?? null;
         else if (d.id.startsWith('item_')) out.items.push({ ...v });
       }
       return out;
@@ -23,6 +24,7 @@ function cloudStore(cdb, uid) {
     putItem: (item) => doc('item_' + item.id).set(item),
     deleteItem: (id) => doc('item_' + id).delete(),
     putProfile: (profile) => doc('profile').set({ profile }),
+    putAbout: (about) => doc('about').set({ about }),
     putSettings: (s) => doc('settings').set(s),
     async clearAll() {
       const snap = await col().get();
@@ -36,6 +38,7 @@ const localStore = {
   async loadAll() {
     return {
       profile: (await idb.get('kv', 'profile')) || null,
+      about: (await idb.get('kv', 'about')) || null,
       items: (await idb.all('items')) || [],
       aiEnabled: (await idb.get('kv', 'aiEnabled')) !== false,
     };
@@ -43,6 +46,7 @@ const localStore = {
   putItem: (item) => idb.put('items', item),
   deleteItem: (id) => idb.delete('items', id),
   putProfile: (p) => idb.put('kv', p, 'profile'),
+  putAbout: (a) => idb.put('kv', a, 'about'),
   putSettings: (s) => idb.put('kv', s.aiEnabled, 'aiEnabled'),
   async clearAll() { await idb.clear('items'); await idb.clear('kv'); },
 };
